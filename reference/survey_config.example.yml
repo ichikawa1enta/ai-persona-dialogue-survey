@@ -1,0 +1,95 @@
+# AIペルソナ対話調査の案件設定例。これは例示用で、案件ごとにコピーして値を埋める。
+schema_version: 1  # 設定スキーマの版
+
+case:
+  name: example-case  # ログや作業フォルダで使う案件名
+  label: 例示クライアント  # 図や一覧で必要な場合に使う表示名
+
+paths:
+  issue_dir: .  # 設定ファイルから見た調査イシューフォルダ。ノード図と一覧はここに出る（回答一覧CSVは raw_dir の親の データ/）
+  raw_dir: raw  # 入口別の回答を保存する親フォルダ
+  entries_tsv: 入口一覧.tsv  # 工程1で承認された入口一覧
+  wordcloud_out_dir: output/wordcloud  # 語の集計とワードクラウドの出力先
+
+target_words:
+  main: [主要語A, 主要語B]  # 図で赤い実線の枠にする主要語
+  sub: [関連語A]  # 図で赤い点線の枠にする関連語
+  other: [ブランド語A]  # 集計だけ行い、枠線の条件にしない語。不要なら空配列
+
+food_words:  # 「勧められたもの」の名前の正規表現（キー名は過去互換のまま）。1要素を1つの正規表現として扱う
+  # 送った質問にこの語があれば、図で「勧められたものの名前のあと」の質問として扱う。例: 物・方法・サービスの名前
+  - 名前A
+  - 名前B|名前Bの表記ゆれ
+
+persona:
+  age: 45歳  # 聞き返されたときだけ使える年齢
+  gender: 女性  # 聞き返されたときだけ使える性別
+  scene: 忙しい日が続き、手軽に続けられる方法を探している  # 入口を送る人と場面
+  facts:  # 聞き返しへの返答に一字一句使ってよい事実。書いていない事実は作らない
+    - 半年くらい前からです
+    - 朝は抜くことが多いです
+    - 特にないです
+    - わからないです
+
+entries:
+  group_labels:  # 入口一覧.tsv の「目的」の値を、人に見せる名称へ対応させる
+    課題起点: 悩みから
+    語句起点: 名前から
+  group_order: [課題起点, 語句起点]  # 一覧ページでの目的の並び順
+
+branching:
+  item_kind_label: 勧められたもの  # 2つ目のテーマの種類名。既定は回答で勧められた具体的な物・方法・サービス名（食品の案件なら「食品」）
+  t2_headings: 5  # 1往復目の回答から拾う見出しの上限
+  t2_foods: 3  # 1往復目の回答から拾う「勧められたもの」の上限（キー名は過去互換のまま）
+  t3_headings: 3  # 2往復目の回答から拾う見出しの上限
+  t3_foods: 2  # 2往復目の回答から拾う「勧められたもの」の上限
+  max_turn: 3  # 最大往復。現行方式は3固定
+
+measure:
+  accounts:  # 1アカウント1接続。labelはログだけに残し公開しない
+    - port: 9301  # ChromeのCDP接続番号
+      profile_dir: ./chrome-profile-a  # 調査専用Chromeプロファイル
+      label: 調査アカウントA  # _アカウント.txt と上限フラグで使う識別名
+  model_expected: [6 Instant, Instant]  # 1回答でも違えば停止する期待モデル名。画面の表記が揺れるので複数書ける（空白の違いは無視）
+  temporary_chat: true  # 一時チャットであることを必須にする
+  sleep_sec: 3  # 送信間の待機秒
+  tab_state_dir: ./tab-state  # 担当タブのCDP識別子を置く一時状態。省略可
+  # pause_while_running: ['python.*別の作業の台本\.py']  # 同じ Chrome を別の作業と共用するとき、そのプロセスが動いている間は送信を待つ。省略可
+
+question_writer:
+  command: claude  # 質問作成コマンド。配列で [claude] と書いてもよい
+  model: sonnet  # 質問作成に使うモデル
+  effort: low  # 質問作成の推論量
+  timeout: 180  # 1回の制限秒。失敗時の再依頼も1回ごとに適用
+  min_chars: 15  # 聞き返しへの返答を含む送信文の最小文字数
+  max_chars: 45  # 聞き返しへの返答を含む送信文の最大文字数
+  # max_calls_per_entry: 10  # 1入口で claude -p を呼ぶ回数の上限（質問作成の失敗・聞き直しも数える）。省略すると上限なし
+  # extra_args: ["--tools", "", "--no-session-persistence"]  # 既定。道具なし・会話を保存しない
+  # cwd: /tmp/ai-persona-question-writer  # 既定は一時フォルダの空のフォルダ。案件フォルダにすると案件の規則が読み込まれる
+
+publish:
+  project_prefix: example-ai-persona  # Cloudflare Pagesのプロジェクト名の接頭辞
+  banned_words: [担当者名の例, 社内コード名の例]  # 案件ごとに追加する公開禁止語
+  auth_keychain_service: example-basic-auth  # Keychainのサービス名だけ。秘密値は絶対に書かない
+
+wordcloud:
+  extra_stop: [例示除外語]  # reference/stopwords_ja.txt に足す案件固有の除外語
+  top_n: 60  # ワードクラウドへ表示する語数
+  tokenizer: auto  # auto / janome / regex
+  tie_order: count_then_word  # 同じ回答数の語の並び。既定は回答数の多い順→語の順で毎回同じ。original は過去の出力との一致確認専用
+  exclude_models: []  # 条件違いとして語の集計から外すモデル名
+
+# 過去データを複数の測定フォルダから統合するときだけ指定する。通常は省略し、pathsの3項目を使う。
+# measurement_folders:
+#   - name: 通常測定
+#     mode: number  # number=「No_短名」、age=「年代_入口」のフォルダ名
+#     raw_dir: raw
+#     entries_tsv: 入口一覧.tsv
+#     group:
+#       rules:
+#         - {prefix: 語句, label: 名前から}
+#       default: 悩みから
+
+index:
+  allow_missing_columns: false  # 通常はfalse。「目的」「年代」「除外」が入口一覧に無ければ停止する
+  entry_overrides: {}  # 過去データの回帰確認専用。通常は使わない

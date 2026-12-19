@@ -1,0 +1,66 @@
+# 動作確認用の架空の案件（tests/run_smoke.sh が使う）。回答は架空の文で、実在の調査の回答ではない。
+schema_version: 1
+case:
+  name: smoke-sample
+  label: 見本
+paths:
+  issue_dir: .
+  raw_dir: _work/raw
+  entries_tsv: 入口一覧.tsv
+  wordcloud_out_dir: _work/ワードクラウド
+target_words:
+  main: [散歩, 読書]
+  sub: [図書館]
+  other: []
+food_words:
+  - 図書館
+  - 公園
+persona:
+  age: 35歳
+  gender: 女性
+  scene: 休日に家で過ごすことが多く、何か始めたい
+  facts:
+    - 35歳です
+    - 一人暮らしです
+    - 特にないです
+    - わからないです
+entries:
+  group_labels:
+    悩みから: 悩みから
+  group_order: [悩みから]
+branching:
+  item_kind_label: 勧められたもの
+  t2_headings: 5
+  t2_foods: 3
+  t3_headings: 3
+  t3_foods: 2
+  max_turn: 3
+measure:
+  accounts:
+    - {port: 9301, profile_dir: ./chrome-profile, label: 見本のアカウント}
+  model_expected: [Instant]
+  temporary_chat: true
+  sleep_sec: 3
+question_writer:
+  command: claude
+  model: sonnet
+  effort: low
+  timeout: 240
+  min_chars: 15
+  max_chars: 45
+publish:
+  project_prefix: smoke-sample
+  banned_words: [見本の禁止語]
+  auth_keychain_service: smoke-sample-basic-auth
+render:
+  model_name: Instant
+  age_fallback: 35歳
+  title_templates:
+    number: AIペルソナ対話調査 ノード図（{age}{gender}・入口「{entry}」）
+  output_name_templates:
+    number: ノード図_No{no:02d}_{name}.html
+wordcloud:
+  extra_stop: []
+  top_n: 60
+  tokenizer: regex
+  exclude_models: []
