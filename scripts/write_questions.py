@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """回答本文から、次の枝で送る質問をSonnetにJSONで作らせて検査する。"""
 
 import argparse
@@ -12,6 +12,7 @@ import tempfile
 
 from config import ConfigError, load_config
 from data_utils import answer_body, options_of, read_tsv
+from osutil import claude_command, utf8_stdio
 
 
 ALLOWED_UNKNOWN_REPLIES = ("特にないです", "わからないです")
@@ -216,6 +217,12 @@ def unwrap_json(stdout):
 def call_writer(cfg, prompt):
     command = cfg.get("question_writer.command")
     argv = list(command) if isinstance(command, list) else shlex.split(str(command))
+    # Windows では claude は claude.cmd。場所を解決してから呼ぶ（見つからなければ案内して止まる）
+    found = claude_command(argv[0])
+    if not found:
+        raise RuntimeError("質問作成のコマンド「{0}」が見つかりません。Claude Code を入れて `claude` を一度起動し、"
+                           "ログインしてから再開してください（`python scripts/doctor.py` で確かめられます）".format(argv[0]))
+    argv[0] = found
     argv.extend(["-p", "--model", str(cfg.get("question_writer.model")),
                  "--effort", str(cfg.get("question_writer.effort")), "--output-format", "json"])
     # 既定: 道具を使わせず（質問はプロンプトの中身だけで書く）、会話を保存しない
@@ -226,8 +233,8 @@ def call_writer(cfg, prompt):
     workdir = cfg.get("question_writer.cwd") or os.path.join(tempfile.gettempdir(), "ai-persona-question-writer")
     os.makedirs(workdir, exist_ok=True)
     try:
-        result = subprocess.run(argv, input=prompt, text=True, capture_output=True, cwd=workdir,
-                                timeout=int(cfg.get("question_writer.timeout")), shell=False)
+        result = subprocess.run(argv, input=prompt, capture_output=True, cwd=workdir, encoding="utf-8",
+                                errors="replace", timeout=int(cfg.get("question_writer.timeout")), shell=False)
     except subprocess.TimeoutExpired:
         raise RuntimeError("質問作成が制限時間を超えました")
     except OSError as exc:
@@ -350,6 +357,7 @@ def main(argv=None):
     parser.add_argument("--check", metavar="JSON", help="claude を呼ばず、既存の質問 JSON を検査だけする")
     parser.add_argument("--max-calls", type=int, default=2, help="この回答で claude を呼ぶ回数の上限（既定2＝検査に落ちたら1回だけ聞き直す）")
     args = parser.parse_args(argv)
+    utf8_stdio()
     try:
         cfg = load_config(args.config)
         body = answer_body(args.answer)

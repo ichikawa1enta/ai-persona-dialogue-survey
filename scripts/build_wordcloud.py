@@ -1,8 +1,11 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """原版と同じ語の集計TSV・ワードクラウドHTMLを設定値から作る。"""
 import argparse, collections, csv, glob, html, json, os, re, sys
 
 from config import ConfigError, load_config
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 PAT = re.compile(r"[一-龥々]{2,}|[ァ-ヴー]{2,}")
@@ -85,8 +88,15 @@ def answers(cfg):
             if folder.startswith("_") or not os.path.isdir(path):
                 continue
             group = group_for(measurement, folder, purpose_by_no, cfg.get("entries.group_labels", {}))
+            # 送り直しの方式で同じ質問を新しいチャットで送り直した回は、既定では数えない
+            # （1往復目が枝の数だけ重なって数えられるため）。設定 wordcloud.include_resent: true で数える
+            resent = set()
+            sent_path = os.path.join(path, "sent.tsv")
+            if not cfg.get("wordcloud.include_resent", False) and os.path.exists(sent_path):
+                resent = {row["file"] for row in csv.DictReader(open(sent_path, encoding="utf-8"), delimiter="\t")
+                          if row.get("送り直しか") not in (None, "", "新規")}
             for filename in glob.glob(os.path.join(path, "*_T*.txt")):
-                if filename.endswith("_user.txt"):
+                if filename.endswith("_user.txt") or os.path.basename(filename) in resent:
                     continue
                 meta = filename + ".meta.json"
                 if os.path.exists(meta) and json.load(open(meta, encoding="utf-8")).get("model") in excluded:

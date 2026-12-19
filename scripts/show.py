@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """回答の対象語、見出し、末尾、医療語を短く表示する。"""
 
 import argparse
@@ -9,6 +9,9 @@ import sys
 
 from config import load_config
 from data_utils import answer_body, options_of
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 MEDICAL = re.compile("受診|病院|医師|診療|薬|治療|検査|診断")

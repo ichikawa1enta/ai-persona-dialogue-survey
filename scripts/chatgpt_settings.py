@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """ChatGPTのパーソナライズ設定を保存・無効化・復元する。
 
 使い方: ``save <JSON>`` / ``off`` / ``restore <JSON>`` / ``read``。
@@ -15,6 +15,9 @@ from playwright.sync_api import sync_playwright
 
 import chatgpt_turn
 from config import ConfigError, load_config
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 MEMORY_LABEL_WORDS = ("メモリ", "memory")
@@ -90,7 +93,12 @@ def main(argv=None):
     except ConfigError as exc:
         print("設定エラー: {0}".format(exc), file=sys.stderr)
         return 2
-    chatgpt_turn.configure(port, cfg.get("measure.tab_state_dir"))
+    if not cfg.logged_in:
+        # ログインなし（measure.account_type: logged_out）には、控える・切る設定が無い
+        print("ログインなしの設定のため、パーソナライズ設定の{0}は行いません".format(
+            {"read": "読み取り", "save": "控え", "off": "オフ", "restore": "復元"}[args.command]))
+        return 0
+    chatgpt_turn.configure(port, cfg.get("measure.tab_state_dir"), cfg.temporary_chat)
     with sync_playwright() as playwright:
         browser = playwright.chromium.connect_over_cdp("http://127.0.0.1:{0}".format(port))
         os.environ["CHATGPT_TAB"] = "SETTINGS"

@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """最新回答にある選択肢フォームの文言だけを表示する。"""
 
 import argparse
@@ -9,6 +9,9 @@ from playwright.sync_api import sync_playwright
 
 import chatgpt_turn
 from config import load_config
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 def main(argv=None):
@@ -19,7 +22,7 @@ def main(argv=None):
     cfg = load_config(args.config)
     port = args.port or int(os.environ.get("CDP_PORT", cfg.get("measure.accounts")[0]["port"]))
     cfg.account_for_port(port)
-    chatgpt_turn.configure(port, cfg.get("measure.tab_state_dir"))
+    chatgpt_turn.configure(port, cfg.get("measure.tab_state_dir"), cfg.temporary_chat)
     with sync_playwright() as playwright:
         browser = playwright.chromium.connect_over_cdp("http://127.0.0.1:{0}".format(port))
         page = chatgpt_turn.page_of(browser)

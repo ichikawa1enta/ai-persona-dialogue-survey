@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """公開物に測定環境・内部パス・案件設定の禁止語が残っていないか検査する。"""
 
 import argparse
@@ -6,6 +6,9 @@ import os
 import sys
 
 from config import ConfigError, load_config
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 BUILTIN = ["Claude", "一時チャット", "ChatGPT Plus", "Opus", "子チャット", "_work", "raw" + "1"]
@@ -50,7 +53,7 @@ def main(argv=None):
     words = list(BUILTIN)
     try:
         if args.config:
-            words.extend(str(word) for word in load_config(args.config).get("publish.banned_words", []))
+            words.extend(load_config(args.config).banned_words)
     except ConfigError as exc:
         print("設定エラー: {0}".format(exc), file=sys.stderr)
         return 2

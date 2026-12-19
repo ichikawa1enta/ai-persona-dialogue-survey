@@ -1,10 +1,13 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """sent.tsvの医療判定欄を、回答ファイル名で指定して更新する。"""
 
 import argparse
 import csv
 import os
 import sys
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 def main(argv=None):

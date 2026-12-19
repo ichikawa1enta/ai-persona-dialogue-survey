@@ -1,9 +1,12 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """保存済み測定から、原版と同じ入口別HTML・CSV・集計TSVを作る。"""
 import argparse, csv, glob, html, json, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mindmap_render as karada_mindmap
 from config import ConfigError, load_config
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 def _tsv(path):
@@ -145,16 +148,18 @@ chat_rows = {}
 for r in rows:
     if r["往復"] != "3":
         chat_rows.setdefault(r["チャット"], {})[int(r["往復"])] = r
-T1_FILE = next(x["file"] for x in rows if x["往復"] == "1")
-assert sum(x["往復"] == "1" for x in rows) == 1, "1往復目が1つでない"
+# 1往復目の代表は「新規」の1行。送り直しの方式（resend）では、枝ごとの新しいチャットで送り直した1往復目が「送り直し」で入る
+T1_FILE = next(x["file"] for x in rows if x["往復"] == "1" and x["送り直しか"] == "新規")
+assert sum(x["往復"] == "1" and x["送り直しか"] == "新規" for x in rows) == 1, "1往復目が1つでない"
 # 3往復目の親は、同じ枝の2往復目の回答（質問の編集で作った枝なので、親の回答は1つ）
 for r in rows:
     if r["往復"] == "3":
         assert r["親の回答のファイル"] == chat_rows[r["チャット"]][2]["file"], ("3往復目の親が違う", r["file"])
     if r["往復"] == "2":
-        assert r["親の回答のファイル"] == T1_FILE, ("2往復目の親が違う", r["file"])
+        # 編集の方式は最初のチャットの1往復目、送り直しの方式は同じチャットで送り直した1往復目が親
+        assert r["親の回答のファイル"] in (T1_FILE, chat_rows.get(r["チャット"], {}).get(1, {}).get("file")), ("2往復目の親が違う", r["file"])
 assert all(r.get("モデル") for r in rows), "モデル名の無い回答がある"
-assert not CFG.get("measure.temporary_chat") or all(r.get("一時チャット") == "True" for r in rows), "一時チャットでない回答がある"
+assert not CFG.temporary_chat or all(r.get("一時チャット") == "True" for r in rows), "一時チャットでない回答がある"
 
 # ---- 木を組み立てる（質問の文でまとめる）----
 t1 = [r for r in rows if r["往復"] == "1"]
@@ -176,16 +181,18 @@ def rep(rs):
 
 nodes, data, MK = [], {}, []
 n_box_files = 0
+n_hit2_files = 0  # 点線の枠の箱に入っている回答ファイルのうち、関連語が出たものの数（送り直しの回を含む）
 
 
 def ans_node(nid, parent, t, d, rs, title, extra_mk=()):
     """回答の箱。rs の代表を箱に出し、残りは右の欄で開ける"""
-    global n_box_files
+    global n_box_files, n_hit2_files
     r0 = rep(rs); a = A[r0["file"]]; others = [r for r in rs if r is not r0]
     n_box_files += 1 + len(others)
     files = [r0["file"]] + [r["file"] for r in others]
     hits = [f for f in files if hit(f)]
     hits2 = [f for f in files if hit2(f)]
+    n_hit2_files += len(hits2)
     mk = []
     if hits:
         ks = [k for k in KEYS if any(A[f]["kw"][k] for f in hits)]
@@ -286,7 +293,8 @@ chk = {"回答ファイル": len(files), "sent行": len(rows), "回答の箱": s
 assert set(files) == set(A), "sent.tsv と回答ファイルが合わない"
 assert chk["箱＋送り直し"] == chk["回答ファイル"] == chk["sent行"], chk
 assert chk["赤枠の回答ファイル"] == chk["grep（選択肢を除く）"], chk
-assert chk[SUB_BOX_KEY] == chk[SUB_BODY_KEY], chk
+# 箱の数は回答ファイルの数以下（送り直しの回は同じ箱に入る）。ファイルの数どうしで照合する
+assert chk[SUB_BOX_KEY] <= n_hit2_files == chk[SUB_BODY_KEY], (chk, n_hit2_files)
 assert chk["打ち切りの印"] == chk["打ち切り（sent.tsv）"] and chk["足場が消えた（図）"] == chk["足場が消えた（sent.tsv）"] and chk["4往復目"] == 0 and chk["参考の印"] == chk["参考（sent.tsv）"], chk
 assert all(not (r["医療の判定"].startswith("終了") and any(qa == split_sent(r["送った文"])[1] for qa, _ in t3q)) for r in rows if r["往復"] == "2"), "打ち切った枝に3往復目がある"
 
@@ -325,7 +333,7 @@ with open(os.path.join(R, "集計.tsv"), "w", encoding="utf-8", newline="") as f
     cols = [c for c in per[0] if c != "回答の全文"]
     w = csv.DictWriter(fh, fieldnames=cols, delimiter="\t", extrasaction="ignore"); w.writeheader(); w.writerows(per)
 MAIN_KEY = "/".join(KEYS)
-base_summary = {"年代": AGE, "入口": NAME, "入口の文": ENTRY, "送信数": len(rows), "チャット数": 1, "モデル": "・".join(sorted({r["モデル"] for r in rows})),
+base_summary = {"年代": AGE, "入口": NAME, "入口の文": ENTRY, "送信数": len(rows), "チャット数": len({r["チャット"] for r in rows if r["往復"] == "1"}), "モデル": "・".join(sorted({r["モデル"] for r in rows})),
         "木の箱の数（質問）": sum(n["k"] == "q" for n in nodes), "木の箱の数（回答）": chk["回答の箱"],
         "2往復目の枝": len(t2q), "3往復目の枝": len(t3q), "打ち切った枝": n_cut, "足場が消えた": chk["足場が消えた（sent.tsv）"], "送らなかった3往復目": len(skipped),
         f"{MAIN_KEY}が出た回答": len(hit_all),
@@ -472,7 +480,7 @@ doc = karada_mindmap.render(title=TITLE, head_html=head, nodes=nodes, data=data,
                              url_missing=URL_MISSING, reference_label=REF,
                              show_reference=bool(chk["参考の印"]),
                              highlight_color=str(CFG.get("render.highlight_color", "#DC2626")))
-NG_WORDS = list(CFG.get("render.ng_words", CFG.get("publish.banned_words", [])))
+NG_WORDS = list(CFG.get("render.ng_words", CFG.banned_words))
 _doc_ng = doc
 for phrase in CFG.get("render.ng_allow_phrases", []):
     _doc_ng = _doc_ng.replace(str(phrase), "")

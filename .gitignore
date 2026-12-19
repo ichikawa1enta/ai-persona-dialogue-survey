@@ -1,9 +1,14 @@
+# 導入の台本（scripts/setup_env.py）が作る部品の置き場
+.venv/
 __pycache__/
 *.pyc
 .DS_Store
+# 秘密情報・ブラウザのプロファイル・測定の作業フォルダを入れない
 .env
 .credentials.json
 *.secret
 *.pem
 id_rsa
 chrome-profile/
+chrome-profile-*/
+tab-state/

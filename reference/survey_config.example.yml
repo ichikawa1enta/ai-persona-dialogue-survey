@@ -47,12 +47,15 @@ branching:
 
 measure:
   accounts:  # 1アカウント1接続。labelはログだけに残し公開しない
-    - port: 9301  # ChromeのCDP接続番号
-      profile_dir: ./chrome-profile-a  # 調査専用Chromeプロファイル
+    - port: 9301  # ChromeのCDP接続番号（ほかの作業の Chrome と重ならない番号）
+      profile_dir: ./chrome-profile-a  # 調査専用Chromeプロファイル（このフォルダからの相対パスか絶対パス）
       label: 調査アカウントA  # _アカウント.txt と上限フラグで使う識別名
-  model_expected: [6 Instant, Instant]  # 1回答でも違えば停止する期待モデル名。画面の表記が揺れるので複数書ける（空白の違いは無視）
-  temporary_chat: true  # 一時チャットであることを必須にする
+  account_type: paid  # ChatGPT の使い方: paid＝有料版（ログインあり）／free＝無料版（ログインあり）／logged_out＝ログインなし
+  branch_method: auto  # 枝の作り方: auto＝編集を試し、編集の入口が無ければ送り直しへ切り替える／edit＝送った質問を編集／resend＝枝ごとに新しいチャットで入口から送り直す
+  model_expected: [6 Instant, Instant]  # 期待するモデル名。1回答でも違えば停止。画面の表記が揺れるので複数書ける（空白の違いは無視）。[] なら「1往復目のモデル名と違ったら停止」
+  temporary_chat: true  # 一時チャットを使い、一時チャットでない回答で止まる。省略すると、ログインありは true・ログインなしは false（ログインなしでは true にできない）
   sleep_sec: 3  # 送信間の待機秒
+  # chrome_path: C:\Program Files\Google\Chrome\Application\chrome.exe  # Chrome の場所。省略すると OS ごとの既定の場所を探す
   tab_state_dir: ./tab-state  # 担当タブのCDP識別子を置く一時状態。省略可
   # pause_while_running: ['python.*別の作業の台本\.py']  # 同じ Chrome を別の作業と共用するとき、そのプロセスが動いている間は送信を待つ。省略可
 
@@ -67,10 +70,8 @@ question_writer:
   # extra_args: ["--tools", "", "--no-session-persistence"]  # 既定。道具なし・会話を保存しない
   # cwd: /tmp/ai-persona-question-writer  # 既定は一時フォルダの空のフォルダ。案件フォルダにすると案件の規則が読み込まれる
 
-publish:
-  project_prefix: example-ai-persona  # Cloudflare Pagesのプロジェクト名の接頭辞
-  banned_words: [担当者名の例, 社内コード名の例]  # 案件ごとに追加する公開禁止語
-  auth_keychain_service: example-basic-auth  # Keychainのサービス名だけ。秘密値は絶対に書かない
+leak_check:
+  banned_words: [担当者名の例, 社内コード名の例]  # 人に渡すHTMLに出してはいけない語。leak_check.py が止める（旧 publish.banned_words も読む）
 
 wordcloud:
   extra_stop: [例示除外語]  # reference/stopwords_ja.txt に足す案件固有の除外語
@@ -78,6 +79,7 @@ wordcloud:
   tokenizer: auto  # auto / janome / regex
   tie_order: count_then_word  # 同じ回答数の語の並び。既定は回答数の多い順→語の順で毎回同じ。original は過去の出力との一致確認専用
   exclude_models: []  # 条件違いとして語の集計から外すモデル名
+  include_resent: false  # 送り直しの方式で同じ質問を送り直した回も数えるか。既定は数えない（1往復目が枝の数だけ重なるため）
 
 # 過去データを複数の測定フォルダから統合するときだけ指定する。通常は省略し、pathsの3項目を使う。
 # measurement_folders:

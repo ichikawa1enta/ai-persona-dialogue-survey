@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """回答ファイル・送信記録を扱う共通関数。"""
 
 import csv
@@ -25,6 +25,20 @@ def write_tsv(path, rows, fieldnames=None):
         writer = csv.DictWriter(fp, fieldnames=names, delimiter="\t", lineterminator="\n", extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def mark_sent(folder, filename, column, value):
+    """sent.tsv の1行（file 欄が filename の行）の column 欄を value にする。該当が1行でなければ ValueError。"""
+    path = os.path.join(folder, "sent.tsv")
+    with open(path, encoding="utf-8") as fp:
+        rows = list(csv.reader(fp, delimiter="\t"))
+    index = rows[0].index(column)
+    hits = [row for row in rows[1:] if row and row[0] == filename]
+    if len(hits) != 1:
+        raise ValueError("sent.tsv で {0} の行が1行ではありません（{1}行）".format(filename, len(hits)))
+    hits[0][index] = value
+    with open(path, "w", encoding="utf-8", newline="") as fp:
+        csv.writer(fp, delimiter="\t", lineterminator="\n").writerows(rows)
 
 
 def options_of(answer_path):

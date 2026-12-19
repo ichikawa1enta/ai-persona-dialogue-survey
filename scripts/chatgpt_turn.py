@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """CDPで接続したChatGPTへ1往復送り、回答・出典・見出し・状態を保存する。
 
 元の案件で安定していたDOM探索、質問編集による分岐、出典収集、完了判定を移植した。
@@ -17,11 +17,13 @@ from urllib.parse import parse_qsl, urlencode, unquote, urlsplit, urlunsplit
 from playwright.sync_api import sync_playwright
 
 from config import ConfigError, load_config
+from osutil import select_all_key, ua_platform, utf8_stdio
 
 
 ASSIST = ('[data-message-role="assistant"], [data-message-author-role="assistant"], '
           'div:has(> h4[data-conversation-role="assistant"])')
-USER = '[data-message-author-role="user"], div:has(> h4[data-conversation-role="user"])'
+USER = ('[data-message-author-role="user"], [data-message-role="user"], '
+        'div:has(> h4[data-conversation-role="user"])')  # [data-message-role] はログインなしの画面（li 要素）
 COMPOSER = 'div[contenteditable="true"], #prompt-textarea, textarea'
 BLOCK_WORDS = [
     "メッセージの上限に達しました", "上限に達しました。後でもう一度お試しください",
@@ -29,6 +31,12 @@ BLOCK_WORDS = [
     "unusual activity", "不審なアクティビティ",
 ]
 DISMISS = ["ログアウトしたままにする", "Stay logged out", "すべて受け入れる", "Accept all", "OK"]
+# 送った質問の「編集」ボタンと、編集欄の「送信」ボタン（画面の言語で表記が変わる）
+EDIT_BUTTON = 'button[aria-label="メッセージを編集"], button[aria-label="Edit message"]'
+EDIT_SEND_NAMES = ("送信する", "送信", "Send")
+# ログインしていない画面にだけ出るボタン
+LOGIN_BUTTON = '[data-testid="login-button"], [data-testid="mobile-login-button"]'
+
 INTERNAL = ("chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com")
 POP = '[data-d-component=popover-content][data-state=open], [role=dialog][data-state=open]'
 HOOK_OPEN = """()=>{window.__opened=[];if(!window.__origOpen)window.__origOpen=window.open;
@@ -37,16 +45,23 @@ UNHOOK_OPEN = "()=>{if(window.__origOpen){window.open=window.__origOpen;delete w
 
 PORT = None
 STATE_DIR = None
+TEMPORARY = True  # 新しく開くタブを一時チャットにするか（設定 measure.temporary_chat）
 
 
 class LostTemporaryTab(RuntimeError):
     pass
 
 
-def configure(port, state_dir=None):
-    global PORT, STATE_DIR
+def configure(port, state_dir=None, temporary=True):
+    global PORT, STATE_DIR, TEMPORARY
     PORT = int(port)
     STATE_DIR = state_dir or os.path.join(tempfile.gettempdir(), "ai-persona-dialogue-survey-tabs")
+    TEMPORARY = bool(temporary)
+
+
+def chat_url(temporary=None):
+    temporary = TEMPORARY if temporary is None else temporary
+    return "https://chatgpt.com/?temporary-chat=true" if temporary else "https://chatgpt.com/"
 
 
 def target_id(page):
@@ -74,7 +89,7 @@ def override_headless_user_agent(page):
     session.send("Network.setUserAgentOverride", {
         "userAgent": user_agent.replace("Headless", ""),
         "acceptLanguage": "ja-JP,ja",
-        "platform": "MacIntel",
+        "platform": ua_platform(),
     })
     _UA_SESSIONS.append(session)
 
@@ -105,7 +120,7 @@ def page_of(browser, existing_only=False):
         override_headless_user_agent(page)
         with open(path, "w", encoding="utf-8") as fp:
             fp.write(target_id(page))
-        page.goto("https://chatgpt.com/?temporary-chat=true", wait_until="domcontentloaded")
+        page.goto(chat_url(), wait_until="domcontentloaded")
         time.sleep(3)
         return page
     for page in context.pages:
@@ -272,7 +287,7 @@ def model_of_last(page):
         turn = page.locator(ASSIST).last.locator("xpath=ancestor::*[@data-talvt-turn-state][1]")
         turn.hover()
         time.sleep(0.4)
-        button = turn.locator('button[aria-label="回答を再生成"]').last
+        button = turn.locator('button[aria-label="回答を再生成"], button[aria-label="Regenerate"]').last
         if button.count():
             button.click(timeout=3000)
             time.sleep(0.8)
@@ -309,6 +324,21 @@ def model_of_last(page):
     return ""
 
 
+def logged_in(page):
+    """ログインしていない画面に出るボタンが見えなければ True。"""
+    try:
+        login = page.locator(LOGIN_BUTTON)
+        if login.count() and login.first.is_visible():
+            return False
+        for name in ("ログイン", "Log in"):
+            button = page.get_by_role("button", name=name, exact=True)
+            if button.count() and button.first.is_visible():
+                return False
+    except Exception:
+        pass
+    return True
+
+
 def blocked(page):
     try:
         body = page.inner_text("body", timeout=5000)
@@ -324,6 +354,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="ChatGPTへ1往復送り、回答を保存します")
     parser.add_argument("--config", required=True)
     parser.add_argument("--port", type=int)
+    parser.add_argument("--tab", help="担当のタブの名前（環境変数 CHATGPT_TAB と同じ。OS を問わず同じ書き方で渡せる）")
     parser.add_argument("--prompt")
     parser.add_argument("--out")
     parser.add_argument("--new-chat", action="store_true")
@@ -336,6 +367,8 @@ def parse_args(argv=None):
     parser.add_argument("--edit-user", type=int, help="N番目の質問を編集して枝を作る")
     parser.add_argument("--capture-only", action="store_true", help="送らず最後の回答を保存し直す")
     parser.add_argument("--branch-note", default="")
+    parser.add_argument("--allow-logged-out", action="store_true",
+                        help="ログインしていない画面でも送る（設定 measure.account_type が logged_out のとき run_entry が付ける）")
     parser.add_argument("--close-tab", action="store_true",
                         help="環境変数 CHATGPT_TAB の名前で開いた担当のタブだけを閉じる（ほかのタブには触らない）")
     return parser.parse_args(argv)
@@ -360,7 +393,10 @@ def close_named_tab(browser):
 
 
 def main(argv=None):
+    utf8_stdio()
     args = parse_args(argv)
+    if args.tab:
+        os.environ["CHATGPT_TAB"] = args.tab
     try:
         cfg = load_config(args.config)
         port = args.port or int(os.environ.get("CDP_PORT", cfg.get("measure.accounts")[0]["port"]))
@@ -368,7 +404,8 @@ def main(argv=None):
     except ConfigError as exc:
         print(json.dumps({"status": "設定エラー", "reason": str(exc)}, ensure_ascii=False))
         return 2
-    configure(port, cfg.get("measure.tab_state_dir"))
+    configure(port, cfg.get("measure.tab_state_dir"), cfg.temporary_chat)
+    allow_logged_out = args.allow_logged_out or not cfg.logged_in
     started = time.time()
     with sync_playwright() as playwright:
         browser = playwright.chromium.connect_over_cdp("http://127.0.0.1:{0}".format(port))
@@ -383,8 +420,7 @@ def main(argv=None):
             return 13
         page.set_default_timeout(10000)
         if args.new_chat:
-            url = "https://chatgpt.com/?temporary-chat=true" if args.temp else "https://chatgpt.com/"
-            page.goto(url, wait_until="domcontentloaded")
+            page.goto(chat_url(bool(args.temp)), wait_until="domcontentloaded")
             time.sleep(3)
         page.keyboard.press("Escape")
         dismiss(page)
@@ -397,15 +433,20 @@ def main(argv=None):
         if args.edit_user and block_word and "後で" in block_word:
             block_word = None
         has_composer = page.locator(COMPOSER).count() > 0
-        if args.status or block_word or not has_composer:
-            status = "上限または認証待ち" if block_word else ("入力欄なし" if not has_composer else "準備完了")
+        is_logged_in = logged_in(page)
+        login_lost = not is_logged_in and not allow_logged_out
+        if args.status or block_word or not has_composer or login_lost:
+            status = ("上限または認証待ち" if block_word else "入力欄なし" if not has_composer
+                      else "ログイン切れ" if login_lost else "準備完了")
             # n_user: 今見えている枝のユーザー発言の数（再開時に、失敗した質問が会話に残っているかを見る）
             print(json.dumps({"status": status, "block_word": block_word, "url": page.url,
-                              "n_user": page.locator(USER).count(),
+                              "logged_in": is_logged_in, "n_user": page.locator(USER).count(),
                               "sec": round(time.time() - started, 1)}, ensure_ascii=False))
             if args.shot:
                 page.screenshot(path=args.shot)
-            return 0 if args.status and not block_word and has_composer else 2
+            if login_lost and not args.status:
+                return 16
+            return 0 if args.status and not block_word and has_composer and not login_lost else 2
         before = page.locator(ASSIST).count()
         old_id = None
         if args.capture_only:
@@ -418,15 +459,35 @@ def main(argv=None):
                 return 6
             old_id = msg_id(page.locator(ASSIST).nth(args.edit_user - 1)) if before >= args.edit_user else None
             turn = users.nth(args.edit_user - 1).locator("xpath=ancestor::*[@data-talvt-turn-state][1]")
+            if not turn.count():
+                turn = users.nth(args.edit_user - 1)
             turn.hover()
-            turn.locator('button[aria-label="メッセージを編集"]').first.click()
+            time.sleep(0.5)
+            edit_button = turn.locator(EDIT_BUTTON)
+            if not edit_button.count():
+                # 何も送っていない。run_entry.py は branch_method が auto なら送り直しの方式へ切り替える
+                print(json.dumps({"status": "編集の入口なし", "n_user": users.count(), "url": page.url},
+                                 ensure_ascii=False))
+                return 15
+            edit_button.first.click()
             time.sleep(1)
             editor = turn.locator('[contenteditable="true"], textarea').first
             editor.click()
-            page.keyboard.press("Meta+A")
+            page.keyboard.press(select_all_key())
             page.keyboard.press("Backspace")
             page.keyboard.insert_text(args.prompt)
-            turn.get_by_role("button", name="送信する").click()
+            send_in_edit = None
+            for name in EDIT_SEND_NAMES:
+                candidate = turn.get_by_role("button", name=name, exact=True)
+                if candidate.count():
+                    send_in_edit = candidate
+                    break
+            if send_in_edit is None:
+                page.keyboard.press("Escape")
+                print(json.dumps({"status": "編集の入口なし", "reason": "編集欄の送信ボタンがありません",
+                                  "url": page.url}, ensure_ascii=False))
+                return 15
+            send_in_edit.first.click()
             args.prompt = None
             before = args.edit_user - 1
         box = next((page.locator(selector).last for selector in
@@ -434,7 +495,7 @@ def main(argv=None):
                     if page.locator(selector).count()), page.locator(COMPOSER).last)
         if args.prompt:
             box.click()
-            page.keyboard.press("Meta+A")
+            page.keyboard.press(select_all_key())
             page.keyboard.press("Backspace")
             page.keyboard.insert_text(args.prompt)
             time.sleep(0.5)

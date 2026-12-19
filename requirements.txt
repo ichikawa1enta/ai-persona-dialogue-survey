@@ -1,0 +1,5 @@
+# AIペルソナ対話調査で使う Python の部品。`python scripts/setup_env.py` がスキルのフォルダの .venv に入れる。
+# 動作を確かめた版: playwright 1.54.0・PyYAML 6.0.3・janome 0.5.0（macOS の Python 3.9.6）
+playwright>=1.40
+PyYAML>=5.4
+janome>=0.4

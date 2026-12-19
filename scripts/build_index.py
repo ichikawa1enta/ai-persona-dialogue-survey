@@ -1,8 +1,11 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """原版と同じ入口横断HTMLと確認用Markdownを設定値から作る。"""
 import csv, html, os, sys
 
 from config import ConfigError, load_config
+from osutil import utf8_stdio
+
+utf8_stdio()
 
 
 def tsv(path):

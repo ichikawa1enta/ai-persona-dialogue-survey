@@ -1,10 +1,12 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """AIペルソナ対話調査の案件設定を読み、検証済みの値を返す共通部品。"""
 
 import argparse
 import json
 import os
 import sys
+
+from osutil import utf8_stdio
 
 try:
     import yaml
@@ -37,20 +39,18 @@ REQUIRED = (
     "branching.t3_foods",
     "branching.max_turn",
     "measure.accounts",
-    "measure.model_expected",
-    "measure.temporary_chat",
     "measure.sleep_sec",
     "question_writer.command",
     "question_writer.model",
     "question_writer.effort",
     "question_writer.timeout",
-    "publish.project_prefix",
-    "publish.banned_words",
-    "publish.auth_keychain_service",
     "wordcloud.extra_stop",
     "wordcloud.top_n",
     "wordcloud.tokenizer",
 )
+
+ACCOUNT_TYPES = ("paid", "free", "logged_out")  # 有料版（ログインあり）／無料版（ログインあり）／ログインなし
+BRANCH_METHODS = ("auto", "edit", "resend")  # 枝の作り方: 自動／送った質問を編集／新しいチャットで送り直し
 
 PATH_KEYS = (
     "issue_dir",
@@ -98,9 +98,19 @@ class SurveyConfig(object):
         _require_list(self.data, "target_words.sub")
         _require_list(self.data, "food_words")
         _require_list(self.data, "persona.facts")
-        expected = _dig(self.data, "measure.model_expected")
-        if not isinstance(expected, (str, list)) or isinstance(expected, list) and not expected:
-            raise ConfigError("measure.model_expected は文字列または1件以上の配列にしてください")
+        account_type = self.account_type
+        if account_type not in ACCOUNT_TYPES:
+            raise ConfigError("measure.account_type は {0} のどれかにしてください: {1}".format(
+                " / ".join(ACCOUNT_TYPES), account_type))
+        method = self.branch_method
+        if method not in BRANCH_METHODS:
+            raise ConfigError("measure.branch_method は {0} のどれかにしてください: {1}".format(
+                " / ".join(BRANCH_METHODS), method))
+        expected = self.data.get("measure", {}).get("model_expected", [])
+        if expected is None:
+            expected = []
+        if not isinstance(expected, (str, list)):
+            raise ConfigError("measure.model_expected は文字列か配列にしてください（空なら1往復目のモデル名と比べます）")
         if isinstance(expected, list) and not all(isinstance(item, str) and item.strip() for item in expected):
             raise ConfigError("measure.model_expected の配列は空でない文字列にしてください")
         accounts = _require_list(self.data, "measure.accounts")
@@ -119,8 +129,11 @@ class SurveyConfig(object):
             seen.add(port)
         if int(_dig(self.data, "branching.max_turn")) != 3:
             raise ConfigError("branching.max_turn は3にしてください")
-        if not isinstance(_dig(self.data, "measure.temporary_chat"), bool):
+        temporary = self.data.get("measure", {}).get("temporary_chat")
+        if temporary is not None and not isinstance(temporary, bool):
             raise ConfigError("measure.temporary_chat は true / false で指定してください")
+        if temporary and account_type == "logged_out":
+            raise ConfigError("ログインなし（measure.account_type: logged_out）では一時チャットを使えません。measure.temporary_chat を false にするか消してください")
 
     def _resolve_paths(self):
         paths = self.data["paths"]
@@ -178,6 +191,40 @@ class SurveyConfig(object):
         words = self.data.get("food_words", [])
         return "|".join("(?:{0})".format(x) for x in words)
 
+    @property
+    def account_type(self):
+        """ChatGPT の使い方。既定は paid（有料版・ログインあり）。"""
+        return str(self.data.get("measure", {}).get("account_type", "paid"))
+
+    @property
+    def logged_in(self):
+        return self.account_type != "logged_out"
+
+    @property
+    def branch_method(self):
+        """枝の作り方。既定は auto（最初の枝で編集を試し、編集の入口が無ければ送り直しへ切り替える）。"""
+        return str(self.data.get("measure", {}).get("branch_method", "auto"))
+
+    @property
+    def temporary_chat(self):
+        """一時チャットを使うか。未指定なら、ログインありは true・ログインなしは false。"""
+        value = self.data.get("measure", {}).get("temporary_chat")
+        return self.logged_in if value is None else bool(value)
+
+    @property
+    def model_expected(self):
+        """期待するモデル名の一覧。空なら「1往復目のモデル名と同じであること」を見る。"""
+        value = self.data.get("measure", {}).get("model_expected") or []
+        return [value] if isinstance(value, str) else list(value)
+
+    @property
+    def banned_words(self):
+        """漏えい検査の禁止語。旧設定の publish.banned_words も読む。"""
+        words = self.get("leak_check.banned_words")
+        if words is None:
+            words = self.get("publish.banned_words", [])
+        return [str(word) for word in (words or [])]
+
     def account_for_port(self, port):
         port = int(port)
         for account in self.data["measure"]["accounts"]:
@@ -199,7 +246,7 @@ class SurveyConfig(object):
 
 def load_config(path):
     if yaml is None:
-        raise ConfigError("PyYAML がありません。`/usr/bin/python3 -m pip install --user pyyaml` を実行してください")
+        raise ConfigError("PyYAML がありません。スキルのフォルダで `python scripts/setup_env.py` を実行し、.venv の Python で動かしてください")
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isfile(path):
         raise ConfigError("設定ファイルが見つかりません: {0}".format(path))
@@ -221,10 +268,14 @@ def main(argv=None):
     p_account = sub.add_parser("account")
     p_account.add_argument("port", type=int)
     args = parser.parse_args(argv)
+    utf8_stdio()
     try:
         cfg = load_config(args.config)
         if args.command == "check":
-            print(json.dumps({"status": "ok", "config": cfg.path}, ensure_ascii=False))
+            print(json.dumps({"status": "ok", "config": cfg.path, "account_type": cfg.account_type,
+                              "branch_method": cfg.branch_method, "temporary_chat": cfg.temporary_chat,
+                              "model_expected": cfg.model_expected or "（1往復目のモデル名と比べる）"},
+                             ensure_ascii=False))
         elif args.command == "get":
             value = cfg.get(args.key)
             if value is None:

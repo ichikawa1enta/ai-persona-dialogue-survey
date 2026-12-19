@@ -38,6 +38,8 @@ branching:
 measure:
   accounts:
     - {port: 9301, profile_dir: ./chrome-profile, label: 見本のアカウント}
+  account_type: paid
+  branch_method: auto
   model_expected: [Instant]
   temporary_chat: true
   sleep_sec: 3
@@ -48,10 +50,8 @@ question_writer:
   timeout: 240
   min_chars: 15
   max_chars: 45
-publish:
-  project_prefix: smoke-sample
+leak_check:
   banned_words: [見本の禁止語]
-  auth_keychain_service: smoke-sample-basic-auth
 render:
   model_name: Instant
   age_fallback: 35歳
