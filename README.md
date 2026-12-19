@@ -4,6 +4,8 @@
 
 この README は、このフォルダを GitHub から受け取った人が、自分の Mac か Windows で1入口を回せるように書いています。Claude Code に任せるときは、このフォルダを `~/.claude/skills/ai-persona-dialogue-survey/`（Windows は `%USERPROFILE%\.claude\skills\ai-persona-dialogue-survey\`）に置き、「AIペルソナ対話調査をして」と頼むと SKILL.md の手順で進みます。
 
+> **利用上の注意**: この道具は ChatGPT の画面を自動で操作します。OpenAI の利用規約は、利用者ご自身で確認してください。アカウントが制限される可能性があります。動作と結果は保証しません。
+
 > **Windows の実機では未確認です。** 書き方の検査と、OS 名を Windows に差し替えた確認までしかしていません。Windows では、最初に `doctor.py` と `tests/run_smoke.py`（2 の手順）を回し、結果を共有してください。
 
 ## 1. 必要なもの
